@@ -1,7 +1,8 @@
 """Job Matrix audio engine.
 
 Captures the microphone and the PC's speaker output (WASAPI loopback) as two separate tracks,
-writes each to a WAV, and transcribes each live with faster-whisper on the GPU. One control
+writes each to a WAV, and transcribes each live with faster-whisper on the GPU. What the speakers add
+to the microphone is removed first (echo.py), so no headphones are needed. One control
 WebSocket from the Node server: ws://127.0.0.1:<port>/control. GET /health reports the model state.
 
 Protocol (JSON text frames). Node -> engine:
@@ -139,6 +140,8 @@ class Track:
         self.capture = capture
         self.queue: asyncio.Queue = asyncio.Queue()
         self.total = 0  # 16 kHz samples pushed so far: the track clock
+        self.echo = None  # on the microphone: takes the speakers' sound out of it
+        self.far_sink = None  # on the speaker track: gives its sound to that canceller
         self._resampler = soxr.ResampleStream(capture.rate, SR, 1, dtype="float32")
         self._seg = Segmenter(asr.vad, lambda a: asr.transcribe(a, prompt, language))
         self._wav = None
@@ -157,6 +160,14 @@ class Track:
         if self._wav:
             self._wav.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
         self.total += len(x)
+        if self.far_sink:
+            self.far_sink(x)
+        # The WAV above keeps the microphone as it was; only the transcript and meter are cleaned.
+        return self._hear(self.echo.process(x) if self.echo else x)
+
+    def _hear(self, x: np.ndarray) -> list[dict]:
+        if not len(x):
+            return []
         events = self._seg.feed(x)
         self._level_acc.append(x)
         self._level_samples += len(x)
@@ -183,7 +194,8 @@ class Track:
         return events + self._push(x)
 
     def finish(self) -> list[dict]:
-        events = self._seg.flush()
+        events = self._hear(self.echo.flush()) if self.echo else []
+        events += self._seg.flush()
         if self._wav:
             self._wav.close()
         return events
@@ -237,6 +249,12 @@ class Session:
         if not self.tracks:
             self.pa.terminate()
             raise RuntimeError("Neither the microphone nor the speaker output could be opened.")
+        if len(self.tracks) == 2:
+            from echo import EchoCanceller
+
+            canceller = EchoCanceller()
+            self.tracks["me"].echo = canceller
+            self.tracks["them"].far_sink = canceller.feed_far
         for track in self.tracks.values():
             track.task = asyncio.create_task(self._worker(track))
         self._ticker = asyncio.create_task(self._tick())

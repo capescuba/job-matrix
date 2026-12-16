@@ -156,7 +156,10 @@ function Setup({ appId }: { appId: number }) {
           Keep the audio, so you can play the call back later (about 25 MB an hour)
         </label>
         <ul className="list-disc space-y-1 pl-5 text-xs text-ink-3">
-          <li>Use headphones: with speakers, your mic hears them too.</li>
+          <li>
+            Speakers are fine: their voice is taken out of your mic. Pick the speakers you actually
+            hear the call on.
+          </li>
           <li>Everything your PC plays is captured, so mute notifications and music.</li>
           <li>Some places need everyone's consent to record a call. Say you're keeping notes.</li>
         </ul>
