@@ -2,8 +2,9 @@ import type { CoachHint } from '@jm/shared';
 import { cx } from '../components/ui.tsx';
 
 /**
- * The one thing to look at during a call. Big type, few words, fixed places: the question on top,
- * what they're really after under it, three points, then the story chip, a warning, a question back.
+ * The one thing to look at during a call. What to say is the biggest, darkest thing on it; the
+ * question sits above as a reminder. Colour means exactly two things: blue is the story to use,
+ * amber is something to be careful about. Sizes are in rem, so the pop-out can scale them.
  */
 export function CoachCard({
   card,
@@ -14,67 +15,59 @@ export function CoachCard({
   writing: boolean;
   compact?: boolean;
 }) {
+  if (!card)
+    return (
+      <p className={cx('text-ink-3', compact ? 'text-base' : 'text-xl')}>
+        {writing
+          ? 'Thinking…'
+          : 'Listening. A card appears when they ask you something, and stays until the next question.'}
+      </p>
+    );
+  const label = 'text-xs font-semibold uppercase tracking-wide';
   return (
-    <div className="relative">
-      <div
-        className={cx(
-          'absolute inset-x-0 -top-px h-0.5 overflow-hidden rounded-full',
-          writing ? 'bg-accent/20' : 'bg-transparent',
-        )}
-        aria-hidden
-      >
-        {writing && <div className="h-full w-1/3 animate-pulse bg-accent" />}
-      </div>
-      {!card ? (
-        <p className={cx('text-ink-3', compact ? 'text-lg' : 'text-2xl')}>
-          {writing ? 'Thinking…' : 'Listening. A card appears when they ask something.'}
+    <div className={compact ? 'space-y-2' : 'space-y-3'}>
+      {card.question && (
+        <p className={cx('leading-snug text-ink-2', compact ? 'text-sm' : 'text-lg')}>
+          {card.question}
         </p>
-      ) : (
-        <div className={cx(compact ? 'space-y-2' : 'space-y-4')}>
-          {card.question && (
-            <p className={cx('font-semibold leading-tight', compact ? 'text-xl' : 'text-3xl')}>
-              {card.question}
-            </p>
-          )}
-          {card.probing && (
-            <p className={cx('text-ink-2', compact ? 'text-sm' : 'text-lg')}>
-              <span className="text-ink-3">They want: </span>
-              {card.probing}
-            </p>
-          )}
-          {!!card.points?.length && (
-            <ul className={cx('space-y-1', compact ? 'text-base' : 'text-xl')}>
-              {card.points.map((p, i) => (
-                <li key={i} className="flex gap-2">
-                  <span className="text-accent">•</span>
-                  <span>{p}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {card.story && (
-              <span
-                className={cx(
-                  'rounded-full bg-surface-2 px-3 py-1 font-medium',
-                  compact ? 'text-xs' : 'text-sm',
-                )}
-              >
-                Story: {card.story}
-              </span>
-            )}
-          </div>
-          {card.watch && (
-            <p className={cx('font-medium text-warn', compact ? 'text-sm' : 'text-base')}>
-              ⚠ {card.watch}
-            </p>
-          )}
-          {card.askBack && (
-            <p className={cx('text-accent', compact ? 'text-sm' : 'text-base')}>
-              Ask back: {card.askBack}
-            </p>
-          )}
-        </div>
+      )}
+      {!!card.points?.length && (
+        <ul className={compact ? 'space-y-1' : 'space-y-2'}>
+          {card.points.map((p, i) => (
+            <li
+              key={i}
+              className={cx(
+                'border-l-4 border-ink pl-3 font-semibold leading-tight text-ink',
+                compact ? 'text-base' : 'text-2xl',
+              )}
+            >
+              {p}
+            </li>
+          ))}
+        </ul>
+      )}
+      {card.story && (
+        <p className={cx('rounded-md bg-accent/15 px-3 py-2', compact ? 'text-sm' : 'text-lg')}>
+          <span className={cx(label, 'mr-2 text-accent')}>Use</span>
+          {card.story}
+        </p>
+      )}
+      {card.watch && (
+        <p className={cx('rounded-md bg-warn/20 px-3 py-2', compact ? 'text-sm' : 'text-lg')}>
+          <span className={cx(label, 'mr-2 text-warn')}>Careful</span>
+          {card.watch}
+        </p>
+      )}
+      {card.askBack && (
+        <p className={compact ? 'text-sm' : 'text-lg'}>
+          <span className={cx(label, 'mr-2 text-ink-3')}>Ask them</span>
+          {card.askBack}
+        </p>
+      )}
+      {card.probing && (
+        <p className={cx('text-ink-3', compact ? 'text-xs' : 'text-sm')}>
+          They want to know: {card.probing}
+        </p>
       )}
     </div>
   );

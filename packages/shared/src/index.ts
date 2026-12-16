@@ -822,23 +822,54 @@ export type Speaker = 'me' | 'them';
 
 /** One glanceable card shown while the interviewer is talking. */
 export const coachHintSchema = z.object({
+  kind: z
+    .enum(['question', 'same', 'note', 'none'])
+    .describe(
+      'question: they asked something new. same: still on the question already on screen. note: no question, but one thing worth keeping. none: nothing new to show',
+    ),
   question: z
     .string()
     .nullable()
     .describe('The question actually being asked, reworded clearly; null if the last turn is not a question'),
-  probing: z.string().describe("What they are really assessing, 12 words or fewer"),
   points: z
     .array(z.string())
     .max(3)
-    .describe('Up to 3 points to make, 12 words or fewer each, only facts from the applicant inputs'),
+    .describe('Up to 3 points to make, 8 words or fewer each, only facts from the applicant inputs'),
   story: z
     .string()
     .nullable()
     .describe('The one experience to reach for, named by company and program; null if none fits'),
   watch: z.string().nullable().describe('A trap or red flag, only when real; otherwise null'),
   askBack: z.string().nullable().describe('A question to ask them, only when natural; otherwise null'),
+  probing: z.string().describe('What they are really assessing, 8 words or fewer; empty if not a question'),
 });
 export type CoachHint = z.infer<typeof coachHintSchema>;
+
+/** A finished card in a live call, as the browser keeps it for scrolling back. */
+export interface LiveCard {
+  id: number;
+  /** When it fired, on the session clock. */
+  atMs: number;
+  trigger: 'utterance' | 'nudge';
+  hint: CoachHint;
+}
+
+/** The one line that stands for a card in a list. */
+export const hintHeadline = (h: Partial<CoachHint>): string =>
+  h.question || h.watch || h.points?.[0] || h.askBack || h.probing || '';
+
+/**
+ * Whether two wordings are the same question. The model rewords a question each time it hears a
+ * little more of it; a card that is being read must not be swapped for its own paraphrase.
+ */
+export function sameQuestion(a: string | null | undefined, b: string | null | undefined): boolean {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const x = words(a ?? '');
+  const y = words(b ?? '');
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / (x.size + y.size - shared) >= 0.6;
+}
 
 export const prepCardSchema = z.object({
   headline: z.string().describe('One line: what this round is really about'),

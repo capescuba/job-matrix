@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { CoachHint } from '@jm/shared';
-import { clock, currentCard, initialLive, liveReducer, talkShare, type Turn } from './live.ts';
+import type { CoachHint, LiveCard } from '@jm/shared';
+import { clock, initialLive, liveReducer, mainCard, talkShare, type Turn } from './live.ts';
 
 const hint: CoachHint = {
+  kind: 'question',
   question: 'Why us?',
   probing: 'Motivation',
   points: ['a'],
@@ -10,6 +11,13 @@ const hint: CoachHint = {
   watch: null,
   askBack: null,
 };
+
+const card = (
+  id: number,
+  h: Partial<CoachHint> = {},
+  trigger: LiveCard['trigger'] = 'utterance',
+): LiveCard => ({ id, atMs: id * 1000, trigger, hint: { ...hint, ...h } });
+const note: Partial<CoachHint> = { kind: 'note', question: null, points: ['They use Sierra'] };
 
 describe('liveReducer', () => {
   it('replaces a speaker’s partial line, then appends the final turn', () => {
@@ -36,28 +44,19 @@ describe('liveReducer', () => {
     ]);
   });
 
-  it('streams a card, keeps the previous one as earlier, and drops an aborted one', () => {
-    let s = liveReducer(initialLive, {
-      type: 'hint',
-      phase: 'done',
-      trigger: 'utterance',
-      hint,
-      hintId: 1,
-    });
-    s = liveReducer(s, { type: 'hint', phase: 'start', trigger: 'nudge' });
-    s = liveReducer(s, { type: 'hint', phase: 'delta', text: '{"question":"Next' });
-    expect(s.streaming).toBe('{"question":"Next');
-    s = liveReducer(s, { type: 'hint', phase: 'aborted' });
-    expect(s.streaming).toBeNull();
-    expect(s.hint).toBe(hint);
-    s = liveReducer(s, {
-      type: 'hint',
-      phase: 'done',
-      trigger: 'nudge',
-      hint: { ...hint, question: 'Q2' },
-      hintId: 2,
-    });
-    expect(s.earlier).toEqual([hint]);
+  it('streams a card, keeps every finished one, and drops an aborted or quiet one', () => {
+    let s = liveReducer(initialLive, { type: 'hint', phase: 'done', card: card(1) });
+    for (const phase of ['aborted', 'quiet'] as const) {
+      s = liveReducer(s, { type: 'hint', phase: 'start', trigger: 'nudge' });
+      s = liveReducer(s, { type: 'hint', phase: 'delta', text: '{"kind":"none"' });
+      expect(s.streaming).toEqual({ text: '{"kind":"none"', trigger: 'nudge' });
+      s = liveReducer(s, { type: 'hint', phase });
+      expect(s.streaming).toBeNull();
+    }
+    for (let i = 2; i <= 40; i++)
+      s = liveReducer(s, { type: 'hint', phase: 'done', card: card(i) });
+    expect(s.cards).toHaveLength(40);
+    expect(s.cards[0]).toEqual(card(1));
   });
 
   it('marks the recording as being prepared after stop, until it is ready', () => {
@@ -68,13 +67,45 @@ describe('liveReducer', () => {
   });
 });
 
-describe('currentCard', () => {
-  it('shows the card being written once it has a question, else the last card', () => {
-    expect(currentCard({ streaming: '{"ques', hint })).toEqual({ card: hint, writing: true });
-    expect(currentCard({ streaming: '{"question":"Tell me', hint }).card).toEqual({
-      question: 'Tell me',
+describe('mainCard', () => {
+  const streaming = (text: string, trigger: LiveCard['trigger'] = 'utterance') => ({
+    text,
+    trigger,
+  });
+  const cards = [card(1), card(2, note)];
+
+  it('keeps the last question up while notes arrive and the coach is checking', () => {
+    expect(mainCard({ streaming: null, cards })).toEqual({ shown: card(1), writing: false });
+    expect(mainCard({ streaming: streaming('{"kind":"none","que'), cards })).toEqual({
+      shown: card(1),
+      writing: false,
     });
-    expect(currentCard({ streaming: null, hint: null })).toEqual({ card: null, writing: false });
+    const aNote = '{"kind":"note","question":null,"points":["x"]';
+    expect(mainCard({ streaming: streaming(aNote), cards }).shown?.id).toBe(1);
+  });
+
+  it('switches to a new question only once it is fully worded, never to a paraphrase', () => {
+    const q = (rest: string) => streaming(`{"kind":"question","question":"${rest}`);
+    expect(mainCard({ streaming: q('Tell me about a'), cards }).shown?.id).toBe(1);
+    expect(mainCard({ streaming: q('Tell me about a launch","points":["Led'), cards })).toEqual({
+      shown: {
+        id: null,
+        atMs: null,
+        hint: { kind: 'question', question: 'Tell me about a launch', points: ['Led'] },
+      },
+      writing: true,
+    });
+    expect(mainCard({ streaming: q('Why us?","points":["Led'), cards }).shown?.id).toBe(1);
+  });
+
+  it('a nudge shows that it is working, then takes the main spot even as a note', () => {
+    expect(mainCard({ streaming: streaming('', 'nudge'), cards }).writing).toBe(true);
+    const nudged = card(3, note, 'nudge');
+    expect(mainCard({ streaming: null, cards: [...cards, nudged] }).shown).toEqual(nudged);
+  });
+
+  it('is empty before the first question', () => {
+    expect(mainCard({ streaming: null, cards: [] })).toEqual({ shown: null, writing: false });
   });
 });
 

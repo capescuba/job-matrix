@@ -10,28 +10,27 @@ const turns: Turn[] = [
   { id: 4, speaker: 'me', text: 'I run large programs.', startMs: 4500, endMs: 7000 },
 ];
 
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 describe('TranscriptLines', () => {
-  it('in the pop-out shows only the last three lines, then what is being said now', () => {
-    const html = renderToStaticMarkup(
-      <TranscriptLines
-        live={{ turns, pending: { me: null, them: 'And why did you' } }}
-        limit={3}
-        compact
-      />,
+  it('keeps the whole call, then what is being said now', () => {
+    const t = text(
+      renderToStaticMarkup(
+        <TranscriptLines turns={turns} pending={{ me: null, them: 'And why did you' }} />,
+      ),
     );
-    const t = text(html);
-    expect(t).not.toContain('Thanks for joining.');
-    expect(t).toContain('You Happy to be here.');
-    expect(t).toContain('Them Tell me about yourself.');
+    expect(t.startsWith('Them Thanks for joining.')).toBe(true);
+    expect(t).toContain('You I run large programs.');
     expect(t.endsWith('Them And why did you')).toBe(true);
-    expect(html).toContain('text-xs');
   });
 
   it('says where the transcript will appear before anyone speaks', () => {
     const html = renderToStaticMarkup(
-      <TranscriptLines live={{ turns: [], pending: { me: null, them: null } }} limit={8} />,
+      <TranscriptLines turns={[]} pending={{ me: null, them: null }} />,
     );
     expect(text(html)).toBe('Transcript appears here.');
   });

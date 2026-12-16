@@ -186,7 +186,11 @@ export function getSession(db: Db, id: number) {
     summary: row.summary as Debrief | null,
     askedQuestions: (row.askedQuestions as string[] | null) ?? [],
     segments,
-    hints: hints.map((h) => ({ ...h, hint: h.hint as CoachHint })),
+    hints: hints.map((h) => {
+      // Cards saved before 2026-12-16 have no kind.
+      const hint = h.hint as CoachHint;
+      return { ...h, hint: { ...hint, kind: hint.kind ?? (hint.question ? 'question' : 'note') } };
+    }),
   };
 }
 
