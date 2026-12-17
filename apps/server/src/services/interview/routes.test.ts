@@ -13,6 +13,7 @@ import { createApplication } from '../applications.ts';
 import { activeSessionCount } from './session.ts';
 
 const hint: CoachHint = {
+  kind: 'question',
   question: 'Why are you leaving Workday?',
   probing: 'Motivation, flight risk',
   points: ['Ready for customer-facing delivery', 'Built agentic AI platform'],
@@ -181,10 +182,10 @@ describe('interview coach routes', () => {
     // A page opened mid-call gets everything so far.
     const late = await sse(`${base}/api/interviews/${id}/events`);
     await late.until((e) => e.type === 'snapshot');
-    const snap = late.events[0].snapshot as { live: boolean; turns: unknown[]; hint: { hint: CoachHint } };
+    const snap = late.events[0].snapshot as { live: boolean; turns: unknown[]; cards: { hint: CoachHint }[] };
     expect(snap.live).toBe(true);
     expect(snap.turns).toHaveLength(1);
-    expect(snap.hint.hint.probing).toBe('Motivation, flight risk');
+    expect(snap.cards[0].hint.probing).toBe('Motivation, flight risk');
     late.close();
 
     // Deleting a running call is refused.

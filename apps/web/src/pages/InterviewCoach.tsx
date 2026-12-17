@@ -5,16 +5,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { INTERVIEW_ROUNDS, type Debrief, type InterviewRound, type PrepCard } from '@jm/shared';
 import { api, type InterviewDetail } from '../api.ts';
 import { Button, ErrorText, Field, Select, cx } from '../components/ui.tsx';
-import { CoachCard } from '../interview/CoachCard.tsx';
-import { TranscriptLines } from '../interview/TranscriptLines.tsx';
+import { CoachPanel } from '../interview/CoachPanel.tsx';
+import { LiveTranscript } from '../interview/TranscriptLines.tsx';
 import { Playback } from '../interview/Playback.tsx';
-import {
-  clock,
-  currentCard,
-  talkShare,
-  useLiveSession,
-  type LiveState,
-} from '../interview/live.ts';
+import { clock, talkShare, useLiveSession, type LiveState } from '../interview/live.ts';
 import { usePictureInPicture } from '../interview/usePictureInPicture.ts';
 
 const money = (usd: number) =>
@@ -162,7 +156,10 @@ function Setup({ appId }: { appId: number }) {
           Keep the audio, so you can play the call back later (about 25 MB an hour)
         </label>
         <ul className="list-disc space-y-1 pl-5 text-xs text-ink-3">
-          <li>Use headphones: with speakers, your mic hears them too.</li>
+          <li>
+            Speakers are fine: their voice is taken out of your mic. Pick the speakers you actually
+            hear the call on.
+          </li>
           <li>Everything your PC plays is captured, so mute notifications and music.</li>
           <li>Some places need everyone's consent to record a call. Say you're keeping notes.</li>
         </ul>
@@ -427,7 +424,6 @@ function LiveView({ d, live }: { d: InterviewDetail; live: LiveState }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onKey]);
 
-  const { card, writing } = currentCard(live);
   const share = talkShare(live.turns);
   const talkWarn = d.round === 'Recruiter screen' ? share.mePct > 60 : share.mePct > 70;
   const questions = [...new Set([...(d.prep?.askThem ?? []), ...d.questionsToAsk])];
@@ -437,7 +433,7 @@ function LiveView({ d, live }: { d: InterviewDetail; live: LiveState }) {
     void api.setAsked(d.id, next);
   };
   return (
-    <div className="flex min-h-screen flex-col bg-bg text-ink">
+    <div className="flex h-dvh flex-col bg-bg text-ink">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface px-4 py-2 text-sm">
         <span className="font-semibold">{d.company}</span>
         <span className="text-ink-2">{d.round}</span>
@@ -475,8 +471,8 @@ function LiveView({ d, live }: { d: InterviewDetail; live: LiveState }) {
         <div className="bg-warn/10 px-4 py-1.5 text-sm text-warn">Reconnecting…</div>
       )}
 
-      <main className="grid flex-1 gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="min-w-0">
+      <main className="grid min-h-0 flex-1 grid-rows-[minmax(0,2fr)_minmax(0,1fr)] gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-1">
+        <section className="min-h-0 min-w-0">
           {pip.win ? (
             <p className="text-lg text-ink-3">
               The coach card is popped out.{' '}
@@ -485,20 +481,11 @@ function LiveView({ d, live }: { d: InterviewDetail; live: LiveState }) {
               </button>
             </p>
           ) : (
-            <CoachCard card={card} writing={writing} />
-          )}
-          {!!live.earlier.length && !pip.win && (
-            <div className="mt-8 space-y-1 border-t border-border pt-3 text-sm text-ink-3">
-              {live.earlier.slice(0, 3).map((h, i) => (
-                <p key={i} className="truncate">
-                  {h.question ?? h.probing}
-                </p>
-              ))}
-            </div>
+            <CoachPanel live={live} />
           )}
         </section>
-        <aside>
-          <TranscriptLines live={live} limit={8} />
+        <aside className="flex min-h-0 flex-col">
+          <LiveTranscript turns={live.turns} pending={live.pending} className="flex-1" />
         </aside>
       </main>
 
@@ -525,21 +512,33 @@ function LiveView({ d, live }: { d: InterviewDetail; live: LiveState }) {
 
       {pip.win &&
         createPortal(
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs text-ink-3">
-              <span className="size-2 animate-pulse rounded-full bg-bad" />
+          <div className="flex h-full flex-col px-4 py-2">
+            <div className="mb-2 flex items-center gap-2 text-sm text-ink-3">
+              <span className="size-2 rounded-full bg-bad" aria-label="Recording" />
               <span className="tabular-nums">{clock(elapsed)}</span>
-              <span className={talkWarn ? 'text-warn' : ''}>You {share.mePct}%</span>
-              <button
-                className="ml-auto rounded border border-border px-2 py-0.5 text-ink-2"
-                onClick={nudge}
-              >
-                Nudge
-              </button>
+              {!live.connected && <span className="text-warn">Reconnecting…</span>}
+              {(
+                [
+                  ['A−', 'Smaller text', () => pip.zoom(-0.1)],
+                  ['A+', 'Larger text', () => pip.zoom(0.1)],
+                  ['Nudge', 'Ask for a card now (Space)', nudge],
+                ] as const
+              ).map(([text, title, onClick], i) => (
+                <button
+                  key={text}
+                  title={title}
+                  onClick={onClick}
+                  className={cx(
+                    'rounded border border-border px-2 py-0.5 text-ink-2 hover:text-ink',
+                    i === 0 && 'ml-auto',
+                  )}
+                >
+                  {text}
+                </button>
+              ))}
             </div>
-            <CoachCard card={card} writing={writing} compact />
-            <div className="border-t border-border pt-2">
-              <TranscriptLines live={live} limit={3} compact />
+            <div className="min-h-0 flex-1">
+              <CoachPanel live={live} withTranscript />
             </div>
           </div>,
           pip.win.document.body,

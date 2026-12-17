@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { AudioEngine, EngineEvent, EngineStatus } from '@jm/audio-engine';
 import { getProvider, type LLMProvider } from '@jm/ai';
-import type { CoachHint, Speaker } from '@jm/shared';
+import type { LiveCard, Speaker } from '@jm/shared';
 import type { Db } from '../../db/client.ts';
 import { INTERVIEWS_DIR } from '../../paths.ts';
 import { logEvent } from '../log.ts';
@@ -47,7 +47,9 @@ export interface Snapshot {
   output: string | null;
   turns: TurnView[];
   pending: { me: string | null; them: string | null };
-  hint: { text: string; done: boolean; hint: CoachHint | null } | null;
+  /** The card being written (raw streamed JSON), and every finished one, oldest first. */
+  streaming: { text: string; trigger: CoachTrigger } | null;
+  cards: LiveCard[];
   audioFile: string | null;
 }
 
@@ -87,7 +89,8 @@ export class InterviewSession {
   private scheduler: CoachScheduler | null = null;
   private turns: TurnView[] = [];
   private pending: { me: string | null; them: string | null } = { me: null, them: null };
-  private hint: Snapshot['hint'] = null;
+  private streaming: Snapshot['streaming'] = null;
+  private cards: LiveCard[] = [];
   private mic: string | null = null;
   private output: string | null = null;
   private startedAt: string | null = null;
@@ -127,7 +130,8 @@ export class InterviewSession {
       output: this.output,
       turns: this.turns,
       pending: this.pending,
-      hint: this.hint,
+      streaming: this.streaming,
+      cards: this.cards,
       audioFile: this.audioFile,
     };
   }
@@ -233,10 +237,13 @@ export class InterviewSession {
   }
 
   private onCoachEvent(e: CoachEvent) {
-    if (e.phase === 'start') this.hint = { text: '', done: false, hint: null };
-    else if (e.phase === 'delta' && this.hint) this.hint.text += e.text;
-    else if (e.phase === 'done') this.hint = { text: '', done: true, hint: e.hint };
-    else if (e.phase === 'aborted' && this.hint && !this.hint.done) this.hint = null;
+    if (e.phase === 'start') this.streaming = { text: '', trigger: e.trigger };
+    else if (e.phase === 'delta') {
+      if (this.streaming) this.streaming.text += e.text;
+    } else {
+      this.streaming = null;
+      if (e.phase === 'done') this.cards.push(e.card);
+    }
     this.emit(e);
   }
 

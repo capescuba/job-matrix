@@ -15,6 +15,7 @@ import { loadCoachContext } from './context.ts';
 import { createSession, getSession } from './store.ts';
 
 const hint: CoachHint = {
+  kind: 'question',
   question: 'Why this role?',
   probing: 'Motivation and fit',
   points: ['Led platform migration', 'Cut cost 30%'],
@@ -93,6 +94,8 @@ function clock() {
   };
 }
 
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
 describe('CoachScheduler', () => {
   function setup() {
     const c = clock();
@@ -114,15 +117,46 @@ describe('CoachScheduler', () => {
     expect(log).toEqual([]);
   });
 
-  it('runs a first utterance at once and aborts the call in flight each time', () => {
+  it('runs a first utterance at once', () => {
     const { log, s } = setup();
     s.trigger('utterance', 'tell me about a hard launch');
     expect(log).toEqual(['abort', 'run:utterance']);
   });
 
-  it('spaces utterances 4 s apart and folds a burst into one call at the end of the wait', () => {
+  it('lets a card in flight finish, then asks once more about what was said meanwhile', async () => {
+    const c = clock();
+    const log: string[] = [];
+    const done: (() => void)[] = [];
+    const s = new CoachScheduler({
+      now: c.now,
+      setTimer: c.setTimer,
+      clearTimer: c.clearTimer,
+      run: (k) => {
+        log.push(`run:${k}`);
+        return new Promise<void>((r) => done.push(r));
+      },
+      abort: () => void log.push('abort'),
+    });
+    s.trigger('utterance', 'first question here');
+    log.length = 0;
+    c.advance(5000);
+    s.trigger('utterance', 'you know what I mean');
+    s.trigger('utterance', 'take your time with it');
+    expect(log).toEqual([]);
+    done[0]();
+    await tick();
+    expect(log).toEqual(['abort', 'run:utterance']);
+    // One that hangs does not block the rest of the call.
+    log.length = 0;
+    c.advance(16_000);
+    s.trigger('utterance', 'a different question now');
+    expect(log).toEqual(['abort', 'run:utterance']);
+  });
+
+  it('spaces utterances 4 s apart and folds a burst into one call at the end of the wait', async () => {
     const { c, log, s } = setup();
     s.trigger('utterance', 'first question here');
+    await tick();
     log.length = 0;
     c.advance(1000);
     s.trigger('utterance', 'second thing they said');
@@ -136,9 +170,10 @@ describe('CoachScheduler', () => {
     expect(log).toEqual(['abort', 'run:utterance']);
   });
 
-  it('a nudge goes now, even inside the wait, and cancels the deferred call', () => {
+  it('a nudge goes now, even inside the wait, and cancels the deferred call', async () => {
     const { c, log, s } = setup();
     s.trigger('utterance', 'first question here');
+    await tick();
     c.advance(1000);
     s.trigger('utterance', 'another longer utterance');
     log.length = 0;
@@ -147,9 +182,10 @@ describe('CoachScheduler', () => {
     expect(c.pending()).toBe(0);
   });
 
-  it('cancel stops a deferred call and aborts the one in flight', () => {
+  it('cancel stops a deferred call and aborts the one in flight', async () => {
     const { c, log, s } = setup();
     s.trigger('utterance', 'first question here');
+    await tick();
     c.advance(1000);
     s.trigger('utterance', 'another longer utterance');
     log.length = 0;
@@ -160,7 +196,7 @@ describe('CoachScheduler', () => {
 });
 
 describe('CoachRunner', () => {
-  function runner(provider: Partial<LLMProvider>, events: CoachEvent[]) {
+  function runner(provider: Partial<LLMProvider>, events: CoachEvent[], clockMs = () => 12_345) {
     const ctx = loadCoachContext(db, sessionId);
     const transcript = new CoachTranscript();
     transcript.addFinal({ speaker: 'them', text: 'Why this role?', startMs: 2000 });
@@ -172,7 +208,7 @@ describe('CoachRunner', () => {
       transcript,
       asked: () => [],
       emit: (e) => events.push(e),
-      clockMs: () => 12_345,
+      clockMs,
     });
   }
 
@@ -205,6 +241,46 @@ describe('CoachRunner', () => {
     const rows = db.select().from(aiUsage).all();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ feature: 'coach', cacheReadTokens: 8000, error: null });
+  });
+
+  it('shows only what is new: no filler, no paraphrase of the card on screen, notes a minute apart', async () => {
+    const events: CoachEvent[] = [];
+    const tails: string[] = [];
+    let next: CoachHint = hint;
+    let ms = 0;
+    const r = runner(
+      {
+        completeBlocks: (async (q: BlocksRequest<never>) => {
+          tails.push(q.content.at(-1)!.text);
+          return { data: next, provider: 'fake', model: 'm', usage: { inputTokens: 1, outputTokens: 1 } };
+        }) as unknown as LLMProvider['completeBlocks'],
+      },
+      events,
+      () => ms,
+    );
+    const ask = async (atMs: number, h: Partial<CoachHint>, trigger: 'utterance' | 'nudge' = 'utterance') => {
+      next = { ...hint, question: null, points: [], story: null, ...h };
+      ms = atMs;
+      await r.run(trigger);
+      const e = events.at(-1)!;
+      return e.type === 'hint' ? e.phase : null;
+    };
+    const uk = "You're originally from the United Kingdom, right?";
+    expect(await ask(0, { kind: 'question', question: uk })).toBe('done');
+    expect(await ask(4000, { kind: 'question', question: uk })).toBe('quiet');
+    expect(await ask(8000, { kind: 'none', points: ['Let them finish'] })).toBe('quiet');
+    expect(await ask(12_000, { kind: 'same', question: uk })).toBe('quiet');
+    expect(await ask(16_000, { kind: 'note', points: ['No central QA today'] })).toBe('done');
+    expect(await ask(20_000, { kind: 'note', points: ['Phones tested by hand'] })).toBe('quiet');
+    expect(await ask(90_000, { kind: 'note', points: ['No central QA today'] })).toBe('quiet');
+    expect(await ask(94_000, { kind: 'note', points: ['Phones tested by hand'] })).toBe('done');
+    // A nudge always gets a card, whatever the model called it.
+    expect(await ask(95_000, { kind: 'same', points: ['Offer the pilot'] }, 'nudge')).toBe('done');
+    expect(getSession(db, sessionId).hints).toHaveLength(4);
+
+    expect(tails[1]).toContain(`screen now: ${uk}`);
+    expect(tails[5]).toContain('Already noted: No central QA today');
+    expect(tails.at(-1)).toContain('pressed Nudge');
   });
 
   it('records an aborted call as billed but failed, and tells the UI', async () => {

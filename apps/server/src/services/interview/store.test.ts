@@ -28,6 +28,7 @@ beforeEach(() => {
 });
 
 const hint = {
+  kind: 'question' as const,
   question: 'Tell me about a hard launch',
   probing: 'Ownership under pressure',
   points: ['Led the cutover', 'Cut downtime to 4 minutes'],

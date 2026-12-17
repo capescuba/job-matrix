@@ -1,5 +1,11 @@
 import { useEffect, useReducer } from 'react';
-import { closePartialJson, type CoachHint, type Speaker } from '@jm/shared';
+import {
+  closePartialJson,
+  sameQuestion,
+  type CoachHint,
+  type LiveCard,
+  type Speaker,
+} from '@jm/shared';
 import type { EngineStatus, SessionEvent, Snapshot } from '../api.ts';
 
 export interface Turn {
@@ -20,11 +26,9 @@ export interface LiveState {
   output: string | null;
   turns: Turn[];
   pending: { me: string | null; them: string | null };
-  /** The card being written (raw streamed JSON) and the last finished one. */
-  streaming: string | null;
-  hint: CoachHint | null;
-  /** Older cards, newest first, for a dim "earlier" list. */
-  earlier: CoachHint[];
+  /** The card being written (raw streamed JSON), and every finished one, oldest first. */
+  streaming: Snapshot['streaming'];
+  cards: LiveCard[];
   level: { me: number; them: number };
   speaking: { me: boolean; them: boolean };
   audioFile: string | null;
@@ -43,8 +47,7 @@ export const initialLive: LiveState = {
   turns: [],
   pending: { me: null, them: null },
   streaming: null,
-  hint: null,
-  earlier: [],
+  cards: [],
   level: { me: 0, them: 0 },
   speaking: { me: false, them: false },
   audioFile: null,
@@ -66,8 +69,8 @@ function fromSnapshot(s: Snapshot, prev: LiveState): LiveState {
     output: s.output,
     turns: s.turns,
     pending: s.pending,
-    streaming: s.hint && !s.hint.done ? s.hint.text : null,
-    hint: s.hint?.hint ?? prev.hint,
+    streaming: s.streaming,
+    cards: s.cards,
     audioFile: s.audioFile,
   };
 }
@@ -110,16 +113,13 @@ export function liveReducer(st: LiveState, a: Action): LiveState {
     case 'level':
       return { ...st, level: { ...st.level, [a.speaker]: a.rms } };
     case 'hint':
-      if (a.phase === 'start') return { ...st, streaming: '' };
-      if (a.phase === 'delta') return { ...st, streaming: (st.streaming ?? '') + a.text };
-      if (a.phase === 'done')
-        return {
-          ...st,
-          streaming: null,
-          hint: a.hint,
-          earlier: st.hint ? [st.hint, ...st.earlier].slice(0, 6) : st.earlier,
-        };
-      if (a.phase === 'aborted') return { ...st, streaming: null };
+      if (a.phase === 'start') return { ...st, streaming: { text: '', trigger: a.trigger } };
+      if (a.phase === 'delta')
+        return st.streaming
+          ? { ...st, streaming: { ...st.streaming, text: st.streaming.text + a.text } }
+          : st;
+      if (a.phase === 'done') return { ...st, streaming: null, cards: [...st.cards, a.card] };
+      if (a.phase === 'aborted' || a.phase === 'quiet') return { ...st, streaming: null };
       return { ...st, streaming: null, errors: [...st.errors, a.message].slice(-3) };
     case 'stopped':
       return {
@@ -162,17 +162,38 @@ export function useLiveSession(sessionId: number | null) {
   return state;
 }
 
-/** The card to show: the one being written once it has something to say, else the last one. */
-export function currentCard(st: Pick<LiveState, 'streaming' | 'hint'>): {
-  card: Partial<CoachHint> | null;
+/** Cards that take the main spot: a question they asked, or help the applicant asked for. */
+export const isMain = (c: LiveCard) => c.trigger === 'nudge' || c.hint.kind === 'question';
+
+export interface Shown {
+  /** Null while the card is still being written. */
+  id: number | null;
+  atMs: number | null;
+  hint: Partial<CoachHint>;
+}
+
+/**
+ * What belongs in the main spot right now: the last question (or nudge), until a different one
+ * comes. Notes never take it, and a card being written only does once its question is complete, so
+ * nothing appears and then vanishes.
+ */
+export function mainCard(st: Pick<LiveState, 'streaming' | 'cards'>): {
+  shown: Shown | null;
+  /** Show that work is under way: only for a nudge, or a card that is already on screen. */
   writing: boolean;
 } {
-  const writing = st.streaming != null;
-  if (writing) {
-    const partial = closePartialJson(st.streaming!) as Partial<CoachHint> | null;
-    if (partial && (partial.question || partial.probing)) return { card: partial, writing };
-  }
-  return { card: st.hint, writing };
+  const last = st.cards.filter(isMain).at(-1);
+  const nudged = st.streaming?.trigger === 'nudge';
+  const partial = st.streaming
+    ? (closePartialJson(st.streaming.text) as Partial<CoachHint> | null)
+    : null;
+  if (
+    partial?.points?.length &&
+    (nudged ||
+      (partial.kind === 'question' && !sameQuestion(partial.question, last?.hint.question)))
+  )
+    return { shown: { id: null, atMs: null, hint: partial }, writing: true };
+  return { shown: last ?? null, writing: nudged };
 }
 
 /** Share of speaking time, from finished turns plus whatever is being said now. */

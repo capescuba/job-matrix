@@ -87,7 +87,7 @@ describe('debrief', () => {
     saveHint(db, sessionId, {
       segmentId: t,
       trigger: 'utterance',
-      hint: { question: 'Why this role?', probing: 'Motivation', points: [], story: null, watch: null, askBack: null },
+      hint: { kind: 'question', question: 'Why this role?', probing: 'Motivation', points: [], story: null, watch: null, askBack: null },
       usageId: null,
       atMs: 67_500,
     });
